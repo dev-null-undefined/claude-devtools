@@ -9,6 +9,7 @@
 
 import { isCommandOutputContent, sanitizeDisplayContent } from '@shared/utils/contentSanitizer';
 import { createLogger } from '@shared/utils/logger';
+import { calculateUsageCost } from '@shared/utils/modelPricing';
 import * as readline from 'readline';
 
 import { SessionContentFilter } from '../services/discovery/SessionContentFilter';
@@ -271,7 +272,7 @@ export function calculateMetrics(messages: ParsedMessage[]): SessionMetrics {
   let outputTokens = 0;
   let cacheReadTokens = 0;
   let cacheCreationTokens = 0;
-  const costUsd = 0;
+  let costUsd = 0;
 
   // Get timestamps for duration (loop instead of Math.min/max spread to avoid stack overflow on large sessions)
   const timestamps = messages.map((m) => m.timestamp.getTime()).filter((t) => !isNaN(t));
@@ -293,6 +294,8 @@ export function calculateMetrics(messages: ParsedMessage[]): SessionMetrics {
       outputTokens += msg.usage.output_tokens ?? 0;
       cacheReadTokens += msg.usage.cache_read_input_tokens ?? 0;
       cacheCreationTokens += msg.usage.cache_creation_input_tokens ?? 0;
+      // Calculate cost for this API call using model-specific pricing
+      costUsd += calculateUsageCost(msg.usage, msg.model);
     }
   }
 

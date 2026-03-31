@@ -89,3 +89,34 @@ export function estimateContentTokens(
   // For array/object content, stringify and count
   return estimateTokens(JSON.stringify(content));
 }
+
+/**
+ * Formats a USD cost for display with appropriate precision.
+ *
+ * Examples:
+ * - 0 -> "$0.00"
+ * - 0.0023 -> "$0.0023"
+ * - 0.15 -> "$0.15"
+ * - 1.5 -> "$1.50"
+ * - 12.345 -> "$12.35"
+ */
+export function formatCost(cost: number | undefined | null): string {
+  if (cost == null || cost === 0) return '$0.00';
+  if (cost < 0.01) return `$${cost.toFixed(4)}`;
+  if (cost < 0.1) return `$${cost.toFixed(3)}`;
+  return `$${cost.toFixed(2)}`;
+}
+
+/**
+ * Formats a USD cost compactly (no $ sign, short).
+ *
+ * Examples:
+ * - 0.0023 -> "0.002"
+ * - 0.15 -> "0.15"
+ * - 1.5 -> "1.50"
+ */
+export function formatCostCompact(cost: number | undefined | null): string {
+  if (cost == null || cost === 0) return '0.00';
+  if (cost < 0.01) return cost.toFixed(3);
+  return cost.toFixed(2);
+}
