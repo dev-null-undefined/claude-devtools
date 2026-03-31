@@ -11,8 +11,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { COLOR_TEXT_MUTED, COLOR_TEXT_SECONDARY } from '@renderer/constants/cssVariables';
-import { getModelColorClass } from '@shared/utils/modelParser';
+import { calculateTokenCost, getModelPricing } from '@shared/utils/modelPricing';
+import { getModelColorClass, parseModelString } from '@shared/utils/modelParser';
 import {
+  formatCost,
   formatTokensCompact as formatTokens,
   formatTokensDetailed,
 } from '@shared/utils/tokenFormatting';
@@ -39,6 +41,8 @@ interface TokenUsageDisplayProps {
   modelName?: string;
   /** Optional model family for color styling */
   modelFamily?: ModelInfo['family'];
+  /** Raw model string for pricing lookup (e.g., "claude-sonnet-4-5-20250929") */
+  modelString?: string;
   /** Size variant - 'sm' for compact, 'md' for slightly larger */
   size?: 'sm' | 'md';
   /** Optional CLAUDE.md injection statistics (deprecated, use contextStats) */
@@ -49,6 +53,26 @@ interface TokenUsageDisplayProps {
   phaseNumber?: number;
   /** Total number of phases in the session */
   totalPhases?: number;
+  /** Turn-level totals across all API calls (from chunk metrics, for virtual tokens & cost) */
+  turnMetrics?: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheCreationTokens: number;
+    costUsd?: number;
+  };
+  /** Per-API-call usage breakdown (only provided when turn has multiple calls) */
+  apiCalls?: {
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_input_tokens: number;
+    cache_creation_input_tokens: number;
+    model?: string;
+  }[];
+  /** Monthly usage limit in USD for showing usage percentage */
+  monthlyLimitUsd?: number;
+  /** Session-level cumulative cost in USD */
+  sessionCostUsd?: number;
 }
 
 /**
@@ -241,6 +265,133 @@ const SessionContextSection = ({
   );
 };
 
+/**
+ * Expandable section showing per-API-call token breakdown.
+ * Each call gets its own detailed view with model-specific pricing.
+ */
+const ApiCallsSection = ({
+  apiCalls,
+}: Readonly<{
+  apiCalls: {
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_input_tokens: number;
+    cache_creation_input_tokens: number;
+    model?: string;
+  }[];
+}>): React.JSX.Element => {
+  const [expanded, setExpanded] = useState(false);
+
+  // Check if calls use different models
+  const models = new Set(apiCalls.map((c) => c.model).filter(Boolean));
+  const isMixedModel = models.size > 1;
+
+  return (
+    <div className="mt-1">
+      <div className="my-1" style={{ borderTop: '1px solid var(--color-border-subtle)' }} />
+      <div
+        role="button"
+        tabIndex={0}
+        className="-mx-1 flex cursor-pointer items-center justify-between gap-3 rounded px-1 py-0.5 transition-colors hover:bg-white/5"
+        onClick={() => setExpanded(!expanded)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded(!expanded);
+          }
+        }}
+      >
+        <div className="flex items-center gap-1" style={{ color: COLOR_TEXT_MUTED }}>
+          <ChevronRight
+            className={`size-3 shrink-0 transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`}
+          />
+          <span className="whitespace-nowrap text-[10px]">API Calls</span>
+        </div>
+        <span
+          className="whitespace-nowrap text-[10px] tabular-nums"
+          style={{ color: COLOR_TEXT_MUTED }}
+        >
+          {apiCalls.length} calls{isMixedModel ? ' (mixed models)' : ''}
+        </span>
+      </div>
+
+      {expanded && (
+        <div className="mt-1 space-y-0 pl-2">
+          {apiCalls.map((call, i) => (
+            <ApiCallRow key={i} call={call} index={i} showModel={isMixedModel} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Single API call row with inline TokenUsageDisplay for full detail popover.
+ */
+const ApiCallRow = ({
+  call,
+  index,
+  showModel,
+}: Readonly<{
+  call: {
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_input_tokens: number;
+    cache_creation_input_tokens: number;
+    model?: string;
+  };
+  index: number;
+  showModel: boolean;
+}>): React.JSX.Element => {
+  const total =
+    call.input_tokens +
+    call.output_tokens +
+    call.cache_read_input_tokens +
+    call.cache_creation_input_tokens;
+  const cost = calculateTokenCost(call, call.model);
+  const modelInfo = call.model ? parseModelString(call.model) : null;
+
+  return (
+    <div
+      className="flex items-center justify-between gap-2 rounded py-1"
+      style={{ borderBottom: '1px solid var(--color-border-subtle)' }}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span
+          className="shrink-0 text-[10px] tabular-nums"
+          style={{ color: COLOR_TEXT_MUTED, minWidth: '2.5em' }}
+        >
+          #{index + 1}
+        </span>
+        {showModel && modelInfo && (
+          <span
+            className={`shrink-0 text-[10px] ${getModelColorClass(modelInfo.family)}`}
+          >
+            {modelInfo.name}
+          </span>
+        )}
+        <span className="truncate text-[10px] tabular-nums" style={{ color: COLOR_TEXT_MUTED }}>
+          {formatTokens(total)}
+        </span>
+        <span className="shrink-0 text-[10px] tabular-nums" style={{ color: '#4ade80' }}>
+          {formatCost(cost.totalCost)}
+        </span>
+      </div>
+      <TokenUsageDisplay
+        inputTokens={call.input_tokens}
+        outputTokens={call.output_tokens}
+        cacheReadTokens={call.cache_read_input_tokens}
+        cacheCreationTokens={call.cache_creation_input_tokens}
+        modelName={modelInfo?.name}
+        modelFamily={modelInfo?.family}
+        modelString={call.model}
+        size="sm"
+      />
+    </div>
+  );
+};
+
 export const TokenUsageDisplay = ({
   inputTokens,
   outputTokens,
@@ -250,14 +401,79 @@ export const TokenUsageDisplay = ({
   textOutputTokens = 0,
   modelName,
   modelFamily,
+  modelString,
   size = 'sm',
   claudeMdStats,
   contextStats,
   phaseNumber,
   totalPhases,
+  turnMetrics,
+  apiCalls,
+  monthlyLimitUsd,
+  sessionCostUsd,
 }: Readonly<TokenUsageDisplayProps>): React.JSX.Element => {
   const totalTokens = inputTokens + cacheReadTokens + cacheCreationTokens + outputTokens;
   const formattedTotal = formatTokens(totalTokens);
+
+  // Turn-level totals (sum of all API calls) — falls back to last call values
+  const turnInput = turnMetrics?.inputTokens ?? inputTokens;
+  const turnOutput = turnMetrics?.outputTokens ?? outputTokens;
+  const turnCacheRead = turnMetrics?.cacheReadTokens ?? cacheReadTokens;
+  const turnCacheWrite = turnMetrics?.cacheCreationTokens ?? cacheCreationTokens;
+  const turnTotalTokens = turnInput + turnOutput + turnCacheRead + turnCacheWrite;
+  const hasMultipleCalls = turnMetrics != null && turnTotalTokens !== totalTokens;
+
+  // Calculate cost for the last API call (shown in the per-category breakdown)
+  const costBreakdown = React.useMemo(
+    () =>
+      calculateTokenCost(
+        {
+          input_tokens: inputTokens,
+          output_tokens: outputTokens,
+          cache_read_input_tokens: cacheReadTokens,
+          cache_creation_input_tokens: cacheCreationTokens,
+        },
+        modelString
+      ),
+    [inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, modelString]
+  );
+
+  // Use the full turn cost (sum of all API calls) if provided, otherwise fall back to last call
+  const turnCost = turnMetrics?.costUsd ?? costBreakdown.totalCost;
+
+  // Get pricing info for display
+  const pricing = React.useMemo(() => getModelPricing(modelString), [modelString]);
+
+  // Virtual token count: each token type multiplied by its cost multiplier relative to base input
+  // Uses turn-level totals (all API calls) for accurate billing representation
+  const virtualTokens = React.useMemo(() => {
+    const baseRate = pricing.inputPerMTok;
+    if (baseRate === 0) return null;
+    const inputMultiplier = 1;
+    const outputMultiplier = pricing.outputPerMTok / baseRate;
+    const cacheReadMultiplier = pricing.cacheReadPerMTok / baseRate;
+    const cacheWriteMultiplier = pricing.cacheWritePerMTok / baseRate;
+
+    return {
+      input: Math.round(turnInput * inputMultiplier),
+      output: Math.round(turnOutput * outputMultiplier),
+      cacheRead: Math.round(turnCacheRead * cacheReadMultiplier),
+      cacheWrite: Math.round(turnCacheWrite * cacheWriteMultiplier),
+      total: Math.round(
+        turnInput * inputMultiplier +
+          turnOutput * outputMultiplier +
+          turnCacheRead * cacheReadMultiplier +
+          turnCacheWrite * cacheWriteMultiplier
+      ),
+      outputMultiplier,
+      cacheReadMultiplier,
+      cacheWriteMultiplier,
+    };
+  }, [turnInput, turnOutput, turnCacheRead, turnCacheWrite, pricing]);
+
+  // Usage percentage against monthly limit
+  const usagePercent =
+    monthlyLimitUsd && sessionCostUsd ? Math.min((sessionCostUsd / monthlyLimitUsd) * 100, 100) : null;
 
   // Size-based classes
   const textSize = size === 'sm' ? 'text-xs' : 'text-sm';
@@ -333,10 +549,10 @@ export const TokenUsageDisplay = ({
       // Determine if popover should open left or right
       const openLeft = rect.left + popoverWidth > viewportWidth - 20;
 
-      // Determine if popover should open above or below
+      // Determine if popover should open above or below — pick whichever side has more room
       const spaceBelow = viewportHeight - rect.bottom - margin;
       const spaceAbove = rect.top - margin;
-      const openAbove = spaceBelow < 200 && spaceAbove > spaceBelow;
+      const openAbove = spaceAbove > spaceBelow;
 
       const maxHeight = Math.max(openAbove ? spaceAbove : spaceBelow, 120) - 8;
 
@@ -385,6 +601,11 @@ export const TokenUsageDisplay = ({
       style={{ color: COLOR_TEXT_MUTED }}
     >
       <span className="font-medium">{formattedTotal}</span>
+      {turnCost > 0 && (
+        <span className="tabular-nums opacity-60" style={{ color: '#4ade80', fontSize: '0.65rem' }}>
+          {formatCost(turnCost)}
+        </span>
+      )}
       {totalPhases && totalPhases > 1 && phaseNumber && (
         <span
           className="rounded px-1 py-0.5 text-[10px]"
@@ -500,10 +721,10 @@ export const TokenUsageDisplay = ({
                   style={{ borderTop: '1px solid var(--color-border-subtle)' }}
                 />
 
-                {/* Total */}
+                {/* Total (last call snapshot) */}
                 <div className="flex items-center justify-between">
                   <span className="font-medium" style={{ color: COLOR_TEXT_SECONDARY }}>
-                    Total
+                    {hasMultipleCalls ? 'Last Call' : 'Total'}
                   </span>
                   <span
                     className="font-medium tabular-nums"
@@ -512,6 +733,256 @@ export const TokenUsageDisplay = ({
                     {formatTokensDetailed(totalTokens)}
                   </span>
                 </div>
+
+                {/* Turn total tokens (all API calls) - only when multiple calls */}
+                {hasMultipleCalls && (
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium" style={{ color: COLOR_TEXT_SECONDARY }}>
+                      Turn Total{' '}
+                      <span className="text-[10px] font-normal opacity-50">
+                        (all calls)
+                      </span>
+                    </span>
+                    <span
+                      className="font-medium tabular-nums"
+                      style={{ color: 'var(--color-text-primary, var(--color-text))' }}
+                    >
+                      {formatTokensDetailed(turnTotalTokens)}
+                    </span>
+                  </div>
+                )}
+
+                {/* Per-API-call breakdown (only when multiple calls in turn) */}
+                {apiCalls && apiCalls.length > 1 && (
+                  <ApiCallsSection apiCalls={apiCalls} />
+                )}
+
+                {/* Virtual Tokens (weighted by cost multipliers, uses turn totals) */}
+                {virtualTokens && virtualTokens.total > 0 && (
+                  <>
+                    <div
+                      className="my-1"
+                      style={{ borderTop: '1px solid var(--color-border-subtle)' }}
+                    />
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: COLOR_TEXT_MUTED }}>
+                        Input{' '}
+                        <span className="opacity-50">×1</span>
+                      </span>
+                      <span
+                        className="font-medium tabular-nums"
+                        style={{ color: '#c084fc' }}
+                      >
+                        {formatTokensDetailed(virtualTokens.input)}
+                      </span>
+                    </div>
+                    {cacheReadTokens > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: COLOR_TEXT_MUTED }}>
+                          Cache Read{' '}
+                          <span className="opacity-50">
+                            ×{virtualTokens.cacheReadMultiplier}
+                          </span>
+                        </span>
+                        <span
+                          className="font-medium tabular-nums"
+                          style={{ color: '#c084fc' }}
+                        >
+                          {formatTokensDetailed(virtualTokens.cacheRead)}
+                        </span>
+                      </div>
+                    )}
+                    {cacheCreationTokens > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: COLOR_TEXT_MUTED }}>
+                          Cache Write{' '}
+                          <span className="opacity-50">
+                            ×{virtualTokens.cacheWriteMultiplier}
+                          </span>
+                        </span>
+                        <span
+                          className="font-medium tabular-nums"
+                          style={{ color: '#c084fc' }}
+                        >
+                          {formatTokensDetailed(virtualTokens.cacheWrite)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: COLOR_TEXT_MUTED }}>
+                        Output{' '}
+                        <span className="opacity-50">
+                          ×{virtualTokens.outputMultiplier}
+                        </span>
+                      </span>
+                      <span
+                        className="font-medium tabular-nums"
+                        style={{ color: '#c084fc' }}
+                      >
+                        {formatTokensDetailed(virtualTokens.output)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium" style={{ color: COLOR_TEXT_SECONDARY }}>
+                        Virtual Total
+                      </span>
+                      <span
+                        className="font-medium tabular-nums"
+                        style={{ color: '#c084fc' }}
+                      >
+                        {formatTokens(virtualTokens.total)}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {/* Cost Breakdown */}
+                {turnCost > 0 && (
+                  <>
+                    <div
+                      className="my-1"
+                      style={{ borderTop: '1px solid var(--color-border-subtle)' }}
+                    />
+
+                    {/* Per-category costs */}
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: COLOR_TEXT_MUTED }}>
+                        Input Cost{' '}
+                        <span className="opacity-50">
+                          (${pricing.inputPerMTok}/M)
+                        </span>
+                      </span>
+                      <span
+                        className="font-medium tabular-nums"
+                        style={{ color: '#4ade80' }}
+                      >
+                        {formatCost(costBreakdown.inputCost)}
+                      </span>
+                    </div>
+
+                    {costBreakdown.cacheReadCost > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: COLOR_TEXT_MUTED }}>
+                          Cache Read{' '}
+                          <span className="opacity-50">
+                            (${pricing.cacheReadPerMTok}/M)
+                          </span>
+                        </span>
+                        <span
+                          className="font-medium tabular-nums"
+                          style={{ color: '#4ade80' }}
+                        >
+                          {formatCost(costBreakdown.cacheReadCost)}
+                        </span>
+                      </div>
+                    )}
+
+                    {costBreakdown.cacheWriteCost > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: COLOR_TEXT_MUTED }}>
+                          Cache Write{' '}
+                          <span className="opacity-50">
+                            (${pricing.cacheWritePerMTok}/M)
+                          </span>
+                        </span>
+                        <span
+                          className="font-medium tabular-nums"
+                          style={{ color: '#4ade80' }}
+                        >
+                          {formatCost(costBreakdown.cacheWriteCost)}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: COLOR_TEXT_MUTED }}>
+                        Output Cost{' '}
+                        <span className="opacity-50">
+                          (${pricing.outputPerMTok}/M)
+                        </span>
+                      </span>
+                      <span
+                        className="font-medium tabular-nums"
+                        style={{ color: '#4ade80' }}
+                      >
+                        {formatCost(costBreakdown.outputCost)}
+                      </span>
+                    </div>
+
+                    {/* Last call cost (when turn has multiple API calls) */}
+                    {hasMultipleCalls && (
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: COLOR_TEXT_MUTED }}>
+                          Last Call
+                        </span>
+                        <span
+                          className="font-medium tabular-nums"
+                          style={{ color: '#4ade80' }}
+                        >
+                          {formatCost(costBreakdown.totalCost)}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Total turn cost (sum of all API calls) */}
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium" style={{ color: COLOR_TEXT_SECONDARY }}>
+                        Turn Cost
+                      </span>
+                      <span
+                        className="font-medium tabular-nums"
+                        style={{ color: '#4ade80' }}
+                      >
+                        {formatCost(turnCost)}
+                      </span>
+                    </div>
+
+                    {/* Session cost + usage % */}
+                    {sessionCostUsd != null && sessionCostUsd > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium" style={{ color: COLOR_TEXT_SECONDARY }}>
+                          Session Cost
+                        </span>
+                        <span
+                          className="font-medium tabular-nums"
+                          style={{ color: '#4ade80' }}
+                        >
+                          {formatCost(sessionCostUsd)}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Usage bar */}
+                    {usagePercent !== null && monthlyLimitUsd && (
+                      <div className="mt-1">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span style={{ color: COLOR_TEXT_MUTED }}>Monthly Limit</span>
+                          <span className="tabular-nums" style={{ color: COLOR_TEXT_SECONDARY }}>
+                            {formatCost(sessionCostUsd)} / {formatCost(monthlyLimitUsd)}{' '}
+                            <span className="opacity-60">({usagePercent.toFixed(1)}%)</span>
+                          </span>
+                        </div>
+                        <div
+                          className="mt-1 h-1.5 w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: 'rgba(255, 255, 255, 0.08)' }}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{
+                              width: `${usagePercent}%`,
+                              backgroundColor:
+                                usagePercent > 90
+                                  ? '#ef4444'
+                                  : usagePercent > 70
+                                    ? '#f59e0b'
+                                    : '#4ade80',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
 
                 {/* Visible Context Breakdown - expandable section */}
                 {contextStats &&

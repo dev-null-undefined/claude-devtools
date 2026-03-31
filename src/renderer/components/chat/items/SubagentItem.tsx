@@ -31,6 +31,8 @@ import {
   Terminal,
 } from 'lucide-react';
 
+import { TokenUsageDisplay } from '../../common/TokenUsageDisplay';
+
 import { ExecutionTrace } from './ExecutionTrace';
 import { MetricsPill } from './MetricsPill';
 
@@ -190,6 +192,17 @@ export const SubagentItem: React.FC<SubagentItemProps> = ({
     },
     [subagent.parentTaskId, registerToolRef]
   );
+
+  // Extract model string from subagent's messages for pricing
+  const subagentModelString = useMemo(() => {
+    const messages = subagent.messages || [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].type === 'assistant' && messages[i].model) {
+        return messages[i].model;
+      }
+    }
+    return undefined;
+  }, [subagent.messages]);
 
   // Cumulative metrics for team members — show total output generated
   const cumulativeMetrics = useMemo(() => {
@@ -355,6 +368,26 @@ export const SubagentItem: React.FC<SubagentItemProps> = ({
           }
           phaseBreakdown={phaseData?.phases}
         />
+
+        {/* Subagent token usage with full breakdown */}
+
+        {subagent.metrics.totalTokens > 0 && (
+          <TokenUsageDisplay
+            inputTokens={subagent.metrics.inputTokens}
+            outputTokens={subagent.metrics.outputTokens}
+            cacheReadTokens={subagent.metrics.cacheReadTokens}
+            cacheCreationTokens={subagent.metrics.cacheCreationTokens}
+            modelString={subagentModelString}
+            turnMetrics={{
+              inputTokens: subagent.metrics.inputTokens,
+              outputTokens: subagent.metrics.outputTokens,
+              cacheReadTokens: subagent.metrics.cacheReadTokens,
+              cacheCreationTokens: subagent.metrics.cacheCreationTokens,
+              costUsd: subagent.metrics.costUsd,
+            }}
+            size="sm"
+          />
+        )}
 
         {/* Duration */}
         <span

@@ -146,6 +146,11 @@ const AIChatGroupInner = ({
     if (!id) return false;
     return s.sessions.find((sess) => sess.id === id)?.isOngoing ?? false;
   });
+  const sessionCostUsd = useStore((s) => {
+    const td = tabId ? s.tabSessionData[tabId] : null;
+    return (td?.sessionDetail ?? s.sessionDetail)?.metrics?.costUsd;
+  });
+  const monthlyLimitUsd = useStore((s) => s.appConfig?.usage?.monthlyLimitUsd ?? null);
 
   // Per-tab session data subscriptions, falling back to global state
   const {
@@ -231,19 +236,67 @@ const AIChatGroupInner = ({
     return containsToolUseId(enhanced.displayItems, highlightToolUseId);
   }, [enhanced.displayItems, highlightToolUseId]);
 
-  // Get the LAST assistant message's usage (represents current context window snapshot)
+  // Get the LAST assistant message's usage and raw model string (for cost calculation)
   // This is the correct metric to display - not the summed values across all messages
-  const lastUsage = useMemo(() => {
+  const { lastUsage, lastModelString } = useMemo(() => {
     const responses = aiGroup.responses || [];
     // Find the last assistant message with usage data
     for (let i = responses.length - 1; i >= 0; i--) {
       const msg = responses[i];
       if (msg.type === 'assistant' && msg.usage) {
-        return msg.usage;
+        return { lastUsage: msg.usage, lastModelString: msg.model };
       }
     }
-    return null;
+    return { lastUsage: null, lastModelString: undefined };
   }, [aiGroup.responses]);
+
+  // Extract deduped per-API-call usage for detailed breakdown
+  const apiCallUsages = useMemo(() => {
+    const responses = aiGroup.responses || [];
+    const byRequestId = new Map<string, { usage: typeof responses[0]['usage']; model?: string }>();
+    for (const msg of responses) {
+      if (msg.type === 'assistant' && msg.usage && msg.requestId) {
+        byRequestId.set(msg.requestId, { usage: msg.usage, model: msg.model });
+      }
+    }
+    // Only return if there are multiple calls (single call is already shown in the main display)
+    if (byRequestId.size <= 1) return undefined;
+    return [...byRequestId.values()].map((entry) => ({
+      input_tokens: entry.usage!.input_tokens ?? 0,
+      output_tokens: entry.usage!.output_tokens ?? 0,
+      cache_read_input_tokens: entry.usage!.cache_read_input_tokens ?? 0,
+      cache_creation_input_tokens: entry.usage!.cache_creation_input_tokens ?? 0,
+      model: entry.model,
+    }));
+  }, [aiGroup.responses]);
+
+  // Compute combined turn metrics including subagent costs
+  const combinedTurnMetrics = useMemo(() => {
+    const m = aiGroup.metrics;
+    let totalInput = m.inputTokens;
+    let totalOutput = m.outputTokens;
+    let totalCacheRead = m.cacheReadTokens;
+    let totalCacheCreate = m.cacheCreationTokens;
+    let totalCost = m.costUsd ?? 0;
+
+    for (const process of aiGroup.processes || []) {
+      if (process.metrics) {
+        totalInput += process.metrics.inputTokens;
+        totalOutput += process.metrics.outputTokens;
+        totalCacheRead += process.metrics.cacheReadTokens;
+        totalCacheCreate += process.metrics.cacheCreationTokens;
+        totalCost += process.metrics.costUsd ?? 0;
+      }
+    }
+
+    return {
+      inputTokens: totalInput,
+      outputTokens: totalOutput,
+      cacheReadTokens: totalCacheRead,
+      cacheCreationTokens: totalCacheCreate,
+      costUsd: totalCost > 0 ? totalCost : undefined,
+    };
+  }, [aiGroup.metrics, aiGroup.processes]);
 
   // Calculate thinking and text output tokens from assistant message content blocks
   // These are estimated from the actual content, providing breakdown of output token usage
@@ -379,8 +432,10 @@ const AIChatGroupInner = ({
     expandDisplayItem,
   ]);
 
-  // Determine if there's content to toggle
+  // Determine if there's content to toggle (expandable items)
   const hasToggleContent = enhanced.displayItems.length > 0;
+  // Always show header row when there's usage data (even if no expandable items)
+  const showHeader = hasToggleContent || !!lastUsage;
 
   // Handle item click - toggle inline expansion using store action
   const handleItemClick = (itemId: string): void => {
@@ -390,7 +445,7 @@ const AIChatGroupInner = ({
   return (
     <div className="space-y-3 border-l-2 pl-3" style={{ borderColor: 'var(--chat-ai-border)' }}>
       {/* Header Row */}
-      {hasToggleContent && (
+      {showHeader && (
         <div className="flex items-center gap-2">
           {/* Clickable toggle area */}
           <div
@@ -443,10 +498,12 @@ const AIChatGroupInner = ({
             <span className="truncate text-xs" style={{ color: COLOR_TEXT_MUTED }}>
               {enhanced.itemsSummary}
             </span>
-            <ChevronDown
-              className={`size-3.5 shrink-0 transition-transform group-hover:opacity-80 ${isExpanded ? 'rotate-180' : ''}`}
-              style={{ color: COLOR_TEXT_MUTED }}
-            />
+            {hasToggleContent && (
+              <ChevronDown
+                className={`size-3.5 shrink-0 transition-transform group-hover:opacity-80 ${isExpanded ? 'rotate-180' : ''}`}
+                style={{ color: COLOR_TEXT_MUTED }}
+              />
+            )}
           </div>
 
           {/* Right side: Context badge, Token usage, Timestamp (non-clickable) */}
@@ -465,11 +522,16 @@ const AIChatGroupInner = ({
                 textOutputTokens={textOutputTokens}
                 modelName={enhanced.mainModel?.name}
                 modelFamily={enhanced.mainModel?.family}
+                modelString={lastModelString}
                 size="sm"
                 claudeMdStats={enhanced.claudeMdStats ?? undefined}
                 contextStats={contextStats}
                 phaseNumber={phaseNumber}
                 totalPhases={totalPhases}
+                turnMetrics={combinedTurnMetrics}
+                apiCalls={apiCallUsages}
+                sessionCostUsd={sessionCostUsd}
+                monthlyLimitUsd={monthlyLimitUsd ?? undefined}
               />
             )}
 
@@ -509,6 +571,7 @@ const AIChatGroupInner = ({
             highlightColor={highlightColor}
             notificationColorMap={notificationColorMap}
             registerToolRef={registerToolRef}
+            apiCalls={apiCallUsages}
           />
         </div>
       )}
