@@ -24,6 +24,15 @@ const THEME_OPTIONS = [
   { value: 'system', label: 'System' },
 ] as const;
 
+// Preset plan limits (approximate API equivalent spend)
+const PLAN_PRESETS = [
+  { label: 'Pro ($100)', value: 100 },
+  { label: 'Pro x6.25 — Team Premium ($625)', value: 625 },
+  { label: 'Max ($500)', value: 500 },
+  { label: 'Max x5 ($2,500)', value: 2500 },
+  { label: 'Custom', value: -1 },
+] as const;
+
 interface GeneralSectionProps {
   readonly safeConfig: SafeConfig;
   readonly saving: boolean;
@@ -55,6 +64,42 @@ export const GeneralSection = ({
   const [findingWslRoots, setFindingWslRoots] = useState(false);
   const [wslCandidates, setWslCandidates] = useState<WslClaudeRootCandidate[]>([]);
   const [showWslModal, setShowWslModal] = useState(false);
+
+  // Usage limit state
+  const appConfig = useStore((s) => s.appConfig);
+  const updateConfig = useStore((s) => s.updateConfig);
+  const currentLimit = appConfig?.usage?.monthlyLimitUsd ?? null;
+  const [customLimitInput, setCustomLimitInput] = useState(currentLimit?.toString() ?? '');
+  const [isCustom, setIsCustom] = useState(() => {
+    if (currentLimit === null) return false;
+    return !PLAN_PRESETS.some((p) => p.value > 0 && p.value === currentLimit);
+  });
+
+  const handleLimitPresetChange = useCallback(
+    (presetValue: number) => {
+      if (presetValue === -1) {
+        setIsCustom(true);
+        return;
+      }
+      setIsCustom(false);
+      setCustomLimitInput(presetValue.toString());
+      void updateConfig('usage', { monthlyLimitUsd: presetValue });
+    },
+    [updateConfig]
+  );
+
+  const handleCustomLimitSave = useCallback(() => {
+    const parsed = parseFloat(customLimitInput);
+    if (!isNaN(parsed) && parsed > 0) {
+      void updateConfig('usage', { monthlyLimitUsd: parsed });
+    }
+  }, [customLimitInput, updateConfig]);
+
+  const handleClearLimit = useCallback(() => {
+    setIsCustom(false);
+    setCustomLimitInput('');
+    void updateConfig('usage', { monthlyLimitUsd: null });
+  }, [updateConfig]);
 
   // Fetch server status and Claude root info on mount
   useEffect(() => {
@@ -601,6 +646,94 @@ export const GeneralSection = ({
           </p>
         </>
       )}
+
+      <SettingsSectionHeader title="Usage Limits" />
+      <p className="mb-4 text-sm" style={{ color: 'var(--color-text-muted)' }}>
+        Set your monthly plan limit to see usage % in token displays. Costs are calculated using
+        Anthropic API rates with cache multipliers.
+      </p>
+
+      <SettingRow
+        label="Monthly limit"
+        description={
+          currentLimit
+            ? `Current: $${currentLimit.toLocaleString()}/month`
+            : 'Not set — usage % will be hidden'
+        }
+      >
+        <div className="flex items-center gap-2">
+          {!isCustom ? (
+            <select
+              className="rounded-md border px-3 py-1.5 text-xs"
+              style={{
+                backgroundColor: 'var(--color-surface-raised)',
+                borderColor: 'var(--color-border)',
+                color: 'var(--color-text)',
+              }}
+              value={
+                PLAN_PRESETS.find((p) => p.value > 0 && p.value === currentLimit)?.value ?? ''
+              }
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (val) handleLimitPresetChange(val);
+              }}
+            >
+              <option value="">Select plan...</option>
+              {PLAN_PRESETS.filter((p) => p.value > 0).map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                $
+              </span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                className="w-24 rounded-md border px-2 py-1.5 text-xs tabular-nums"
+                style={{
+                  backgroundColor: 'var(--color-surface-raised)',
+                  borderColor: 'var(--color-border)',
+                  color: 'var(--color-text)',
+                }}
+                placeholder="625"
+                value={customLimitInput}
+                onChange={(e) => setCustomLimitInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleCustomLimitSave();
+                }}
+                onBlur={handleCustomLimitSave}
+              />
+            </div>
+          )}
+          <button
+            onClick={() => (isCustom ? setIsCustom(false) : handleLimitPresetChange(-1))}
+            className="rounded-md border px-2 py-1.5 text-xs transition-colors hover:bg-white/5"
+            style={{
+              borderColor: 'var(--color-border)',
+              color: 'var(--color-text-secondary)',
+            }}
+          >
+            {isCustom ? 'Presets' : 'Custom'}
+          </button>
+          {currentLimit && (
+            <button
+              onClick={handleClearLimit}
+              className="rounded-md border px-2 py-1.5 text-xs transition-colors hover:bg-white/5"
+              style={{
+                borderColor: 'var(--color-border)',
+                color: 'var(--color-text-muted)',
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </SettingRow>
     </div>
   );
 };

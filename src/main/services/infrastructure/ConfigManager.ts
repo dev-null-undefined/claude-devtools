@@ -214,6 +214,11 @@ export interface HttpServerConfig {
   port: number;
 }
 
+export interface UsageConfig {
+  /** Monthly usage limit in USD (null = disabled) */
+  monthlyLimitUsd: number | null;
+}
+
 export interface AppConfig {
   notifications: NotificationConfig;
   general: GeneralConfig;
@@ -221,6 +226,7 @@ export interface AppConfig {
   sessions: SessionsConfig;
   ssh: SshPersistConfig;
   httpServer: HttpServerConfig;
+  usage: UsageConfig;
 }
 
 // Config section keys for type-safe updates
@@ -271,6 +277,9 @@ const DEFAULT_CONFIG: AppConfig = {
   httpServer: {
     enabled: false,
     port: 3456,
+  },
+  usage: {
+    monthlyLimitUsd: null,
   },
 };
 
@@ -460,6 +469,10 @@ export class ConfigManager {
       httpServer: {
         ...DEFAULT_CONFIG.httpServer,
         ...(loaded.httpServer ?? {}),
+      },
+      usage: {
+        ...DEFAULT_CONFIG.usage,
+        ...(loaded.usage ?? {}),
       },
     };
   }

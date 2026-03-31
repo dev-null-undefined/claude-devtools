@@ -13,6 +13,7 @@ import type {
   NotificationConfig,
   NotificationTrigger,
   SshPersistConfig,
+  UsageConfig,
 } from '../services';
 
 type ConfigSection = keyof AppConfig;
@@ -34,6 +35,7 @@ export type ConfigUpdateValidationResult =
   | ValidationSuccess<'display'>
   | ValidationSuccess<'httpServer'>
   | ValidationSuccess<'ssh'>
+  | ValidationSuccess<'usage'>
   | ValidationFailure;
 
 const VALID_SECTIONS = new Set<ConfigSection>([
@@ -42,6 +44,7 @@ const VALID_SECTIONS = new Set<ConfigSection>([
   'display',
   'httpServer',
   'ssh',
+  'usage',
 ]);
 const MAX_SNOOZE_MINUTES = 24 * 60;
 
@@ -432,6 +435,37 @@ function validateSshSection(data: unknown): ValidationSuccess<'ssh'> | Validatio
   return { valid: true, section: 'ssh', data: result };
 }
 
+function validateUsageSection(data: unknown): ValidationSuccess<'usage'> | ValidationFailure {
+  if (!isPlainObject(data)) {
+    return { valid: false, error: 'usage update must be an object' };
+  }
+
+  const allowedKeys: (keyof UsageConfig)[] = ['monthlyLimitUsd'];
+  const result: Partial<UsageConfig> = {};
+
+  for (const [key, value] of Object.entries(data)) {
+    if (!allowedKeys.includes(key as keyof UsageConfig)) {
+      return { valid: false, error: `usage.${key} is not a valid setting` };
+    }
+
+    switch (key as keyof UsageConfig) {
+      case 'monthlyLimitUsd':
+        if (value !== null && !isFiniteNumber(value)) {
+          return { valid: false, error: 'usage.monthlyLimitUsd must be a number or null' };
+        }
+        if (typeof value === 'number' && value <= 0) {
+          return { valid: false, error: 'usage.monthlyLimitUsd must be > 0' };
+        }
+        result.monthlyLimitUsd = value;
+        break;
+      default:
+        return { valid: false, error: `Unsupported usage key: ${key}` };
+    }
+  }
+
+  return { valid: true, section: 'usage', data: result };
+}
+
 export function validateConfigUpdatePayload(
   section: unknown,
   data: unknown
@@ -439,7 +473,7 @@ export function validateConfigUpdatePayload(
   if (typeof section !== 'string' || !VALID_SECTIONS.has(section as ConfigSection)) {
     return {
       valid: false,
-      error: 'Section must be one of: notifications, general, display, httpServer, ssh',
+      error: 'Section must be one of: notifications, general, display, httpServer, ssh, usage',
     };
   }
 
@@ -454,6 +488,8 @@ export function validateConfigUpdatePayload(
       return validateHttpServerSection(data);
     case 'ssh':
       return validateSshSection(data);
+    case 'usage':
+      return validateUsageSection(data);
     default:
       return { valid: false, error: 'Invalid section' };
   }

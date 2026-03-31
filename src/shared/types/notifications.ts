@@ -315,4 +315,9 @@ export interface AppConfig {
     /** Port for the HTTP server (default 3456) */
     port: number;
   };
+  /** Usage tracking and limits */
+  usage?: {
+    /** Monthly usage limit in USD (null = disabled) */
+    monthlyLimitUsd: number | null;
+  };
 }
